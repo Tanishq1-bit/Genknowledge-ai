@@ -10,7 +10,7 @@ with the **file name and page number** they came from, or generate a **multiple-
 - **Page-numbered sources** for every answer, so you can check them.
 - **Quiz generator.** Multiple-choice questions with scoring and explanations.
 - **Isolated documents.** Each upload gets its own vector index, so a new PDF never shows old results.
-- **Two ways to use it. A Streamlit web app, and a FastAPI REST API for the same logic. Docker support included.
+- Two ways to use it. A Streamlit web app, and a FastAPI REST API for the same logic. Docker support included.
 ## How it works
 ```
 PDF → split into chunks (1000 chars, 200 overlap) → embeddings → Chroma index (one per upload)
