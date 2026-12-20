@@ -4,18 +4,32 @@ import tempfile
 import uuid
 
 from dotenv import load_dotenv
+from fastembed import TextEmbedding
 from json_repair import repair_json
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import PyPDFLoader
-from langchain_community.embeddings.fastembed import FastEmbedEmbeddings
+from langchain_core.embeddings import Embeddings
 from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 from langchain_openrouter import ChatOpenRouter
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 load_dotenv()
 
-# FastEmbed runs the same MiniLM model without PyTorch, so it fits on free hosting
-embedding_model = FastEmbedEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+
+# FastEmbed runs the MiniLM model without PyTorch, so it fits on free hosting.
+# LangChain wants an object with these two methods, so wrap the model in a small class.
+class MiniLM(Embeddings):
+    def __init__(self):
+        self.model = TextEmbedding("sentence-transformers/all-MiniLM-L6-v2")
+
+    def embed_documents(self, texts):
+        return [vector.tolist() for vector in self.model.embed(texts)]
+
+    def embed_query(self, text):
+        return self.embed_documents([text])[0]
+
+
+embedding_model = MiniLM()
 llm = ChatOpenRouter(model="openrouter/free")
 
 # every uploaded PDF gets its own vector store, so old PDFs never show up in new answers
