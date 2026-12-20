@@ -1,134 +1,119 @@
-
 import streamlit as st
-import requests
-import json
-import re
+
+import main
 
 st.set_page_config(page_title="GenKnowledge AI", page_icon="🎓")
-
-API = "http://127.0.0.1:8000"
-
 st.title("🎓 GenKnowledge AI")
-st.caption("Your AI-powered learning assistant")
 
-if "messages" not in st.session_state:
+# session_state remembers things between reruns (Streamlit reruns the script on every click)
+if "doc" not in st.session_state:
+    st.session_state.doc = None
+    st.session_state.name = None
     st.session_state.messages = []
-if "quiz" not in st.session_state:
-    st.session_state.quiz = None
-if "submitted" not in st.session_state:
-    st.session_state.submitted = False
+    st.session_state.quiz = []
+    st.session_state.quiz_id = 0
+    st.session_state.answers = None
 
-# Sidebar
-page = st.sidebar.radio("Navigation", ["Chat Assistant", "Quiz Generator"])
 
-file = st.sidebar.file_uploader("Upload Course PDF", type="pdf")
+def show_sources(sources):
+    with st.expander("📚 Sources"):
+        for s in sources:
+            st.markdown(f"**{s['file']} · page {s['page']}**")
+            st.caption(s["text"])
 
-if file and st.sidebar.button("Upload Document"):
-    try:
-        r = requests.post(API + "/upload",
-            files={"file": (file.name, file.getvalue(), "application/pdf")})
-        r.raise_for_status()
-        st.sidebar.success("Document uploaded successfully!")
-    except requests.RequestException:
-        st.sidebar.error("Upload failed. Check FastAPI.")
 
-# Chat Assistant
-if page == "Chat Assistant":
+# ---------- sidebar ----------
+mode = st.sidebar.radio("Mode", ["💬 Chat", "📝 Quiz"], horizontal=True)
+pdf = st.sidebar.file_uploader("Upload a PDF", type="pdf")
 
-    st.header("💬 Chat Assistant")
+if pdf and st.sidebar.button("Process document"):
+    with st.spinner("Indexing your PDF..."):
+        try:
+            result = main.index_pdf(pdf.getvalue(), pdf.name)
+            st.session_state.doc = result["doc_id"]
+            st.session_state.name = pdf.name
+            st.session_state.messages = []  # new PDF, so start a fresh chat and quiz
+            st.session_state.quiz = []
+            st.session_state.answers = None
+        except Exception as e:
+            st.sidebar.error(str(e))
 
+if st.session_state.doc:
+    st.sidebar.info(f"📄 {st.session_state.name}")
+else:
+    st.sidebar.info("Upload a PDF to start")
+
+# ---------- chat ----------
+if mode == "💬 Chat":
     for m in st.session_state.messages:
         with st.chat_message(m["role"]):
-            st.write(m["content"])
-            if m.get("sources"):
-                with st.expander("View Sources"):
-                    for s in m["sources"]:
-                        st.write("Page:", s.get("page"))
-                        st.caption(s["text"])
+            st.markdown(m["content"])
+            if "sources" in m:
+                show_sources(m["sources"])
 
-    question = st.chat_input("Ask something about your course...")
-
+    question = st.chat_input("Ask about your document...")
     if question:
-        history = st.session_state.messages[-8:]
-
-        try:
-            r = requests.post(API + "/chat", json={
-                "question": question,
-                "history": history
-            })
-            r.raise_for_status()
-            data = r.json()
-
-            st.session_state.messages.extend([
-                {"role": "user", "content": question},
-                {"role": "assistant", "content": data["answer"],
-                 "sources": data.get("sources", [])}
-            ])
-            st.rerun()
-
-        except requests.RequestException:
-            st.error("FastAPI connection failed.")
-
-# Quiz Generator
-else:
-
-    st.header("📝 Quiz Generator")
-    topic = st.text_input("Enter a topic")
-
-    if st.button("Generate Quiz") and topic.strip():
-        try:
-            r = requests.post(API + "/quiz", json={"topic": topic})
-            r.raise_for_status()
-
-            text = r.json()["quiz"]
-            text = re.sub(r"```(?:json)?|```", "", text).strip()
-            data = json.loads(text[text.find("{"):text.rfind("}")+1])
-
-            st.session_state.quiz = data["questions"]
-            st.session_state.submitted = False
-            st.rerun()
-
-        except Exception as e:
-            st.error(f"Quiz generation failed: {e}")
-
-    if st.session_state.quiz:
-        questions = st.session_state.quiz
-
-        if not st.session_state.submitted:
-
-            with st.form("quiz_form"):
-                for i, q in enumerate(questions):
-                    st.write(f"**Q{i+1}. {q['question']}**")
-                    st.radio("Choose answer", ["A", "B", "C", "D"],
-                        format_func=lambda x, q=q: f"{x}) {q['options'][x]}",
-                        key=f"q{i}", index=None)
-
-                submit = st.form_submit_button("Submit Quiz")
-
-            if submit:
-                st.session_state.submitted = True
-                st.rerun()
-
+        if not st.session_state.doc:
+            st.warning("Upload and process a PDF first.")
         else:
-            score = 0
+            st.chat_message("user").markdown(question)
+            try:
+                with st.spinner("Thinking..."):
+                    result = main.answer(st.session_state.doc, question, st.session_state.messages)
+                with st.chat_message("assistant"):
+                    st.markdown(result["answer"])
+                    show_sources(result["sources"])
+                st.session_state.messages.append({"role": "user", "content": question})
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": result["answer"], "sources": result["sources"]})
+            except Exception as e:
+                st.error(str(e))
 
-            for i, q in enumerate(questions):
-                answer = st.session_state.get(f"q{i}")
-                correct = q["answer"]
+# ---------- quiz ----------
+else:
+    topic = st.text_input("Topic (optional)")
+    n = st.slider("Number of questions", 3, 10, 5)
 
-                if answer == correct:
-                    score += 1
-                    st.success(f"Q{i+1}: Correct!")
-                else:
-                    st.error(f"Q{i+1}: Incorrect!")
+    if st.button("Generate quiz", type="primary"):
+        if not st.session_state.doc:
+            st.warning("Upload and process a PDF first.")
+        else:
+            try:
+                with st.spinner("Creating your quiz..."):
+                    result = main.make_quiz(st.session_state.doc, topic, n)
+                st.session_state.quiz = result["questions"]
+                st.session_state.quiz_id += 1  # new id = new widget keys = blank answers
+                st.session_state.answers = None
+            except Exception as e:
+                st.error(str(e))
 
-                st.write("Your answer:", answer or "Not attempted")
-                st.write("Correct answer:", correct)
-                st.info(q["explanation"])
+    quiz = st.session_state.quiz
+    qid = st.session_state.quiz_id
 
-            st.metric("Final Score", f"{score}/{len(questions)}")
+    if quiz and st.session_state.answers is None:
+        with st.form(f"quiz{qid}"):
+            for i, q in enumerate(quiz):
+                st.radio(f"{i + 1}. {q['question']}", list(q["options"]), index=None, key=f"q{qid}_{i}",
+                         format_func=lambda key, q=q: f"{key}) {q['options'][key]}")
+            submitted = st.form_submit_button("Submit")
 
-            if st.button("Generate New Quiz"):
-                st.session_state.quiz = None
-                st.session_state.submitted = False
-                st.rerun()
+        if submitted:
+            # save the answers now, because the form widgets are gone after the next rerun
+            st.session_state.answers = [st.session_state.get(f"q{qid}_{i}") for i in range(len(quiz))]
+            st.rerun()
+
+    elif quiz:
+        score = 0
+        for i in range(len(quiz)):
+            if st.session_state.answers[i] == quiz[i]["answer"]:
+                score += 1
+        st.metric("Score", f"{score}/{len(quiz)}")
+
+        for i in range(len(quiz)):
+            q = quiz[i]
+            your = st.session_state.answers[i] or "-"
+            text = f"**{i + 1}. {q['question']}**  \nYour answer: {your} · Correct: {q['answer']}  \n{q.get('explanation', '')}"
+            if your == q["answer"]:
+                st.success(text)
+            else:
+                st.error(text)
