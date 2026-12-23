@@ -3,7 +3,7 @@
 A study assistant built on **Retrieval-Augmented Generation (RAG)**. Upload a PDF, ask questions and get answers
 with the **file name and page number** they came from, or generate a **multiple-choice quiz** from the same document.
 
-**Live demo:** https://genknowledge-ai-dqjfz7zqlcv6byrvxwxnle.streamlit.app/
+**Live demo:** https://genknowledge-ai.streamlit.app/
 
 ## Features
 - **Chat with a PDF.** Answers use only the document and say so when the answer isn't there.
